@@ -1,0 +1,22 @@
+# Core & Configuration
+pydantic>=2.10,<3.0
+pydantic-settings>=2.7,<3.0
+
+# API Layer
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.34,<1.0
+
+# Vector Database
+qdrant-client>=1.13,<2.0
+
+# Document Loading
+pypdf>=5.0,<6.0
+
+# LLM & Embedding Providers 
+google-genai>=1.0,<2.0
+openai>=1.60,<2.0
+
+# Testing & Code Quality
+pytest>=8.3,<9.0
+httpx>=0.28,<1.0
+ruff>=0.9,<1.0

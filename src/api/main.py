@@ -1,0 +1,133 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
+from qdrant_client import QdrantClient
+
+from src.config import Settings, get_settings
+from src.ingestion.chunker import RecursiveChunker
+from src.ingestion.indexer import QdrantIndexer
+from src.ingestion.loader import load_documents
+from src.rag.embeddings import EmbeddingProvider, build_embedding_provider
+from src.rag.generator import GroundedGenerator, build_llm_provider
+from src.rag.retriever import QdrantRetriever
+from src.rag.schemas import AnswerResponse, IngestRequest, IngestResponse, QueryRequest
+
+app = FastAPI(
+    title="Enterprise RAG Eval Pipeline",
+    version="0.1.0",
+    description=(
+        "Production-grade RAG service with Qdrant, strict grounding, "
+        "and Pydantic structured outputs."
+    ),
+)
+
+
+@lru_cache
+def _cached_qdrant_client(url: str) -> QdrantClient:
+    return QdrantClient(url=url)
+
+
+def get_qdrant_client(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> QdrantClient:
+    return _cached_qdrant_client(settings.qdrant_url)
+
+
+def get_embedder(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> EmbeddingProvider:
+    return build_embedding_provider(settings)
+
+
+def get_indexer(
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[QdrantClient, Depends(get_qdrant_client)],
+    embedder: Annotated[EmbeddingProvider, Depends(get_embedder)],
+) -> QdrantIndexer:
+    return QdrantIndexer(
+        client=client,
+        collection_name=settings.qdrant_collection,
+        embedder=embedder,
+    )
+
+
+def get_retriever(
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[QdrantClient, Depends(get_qdrant_client)],
+    embedder: Annotated[EmbeddingProvider, Depends(get_embedder)],
+) -> QdrantRetriever:
+    return QdrantRetriever(
+        client=client,
+        collection_name=settings.qdrant_collection,
+        embedder=embedder,
+        default_top_k=settings.top_k,
+        min_score=settings.min_score,
+    )
+
+
+def get_generator(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> GroundedGenerator:
+    return GroundedGenerator(llm=build_llm_provider(settings))
+
+
+@app.get("/health")
+def health_check(
+    settings: Annotated[Settings, Depends(get_settings)],
+    client: Annotated[QdrantClient, Depends(get_qdrant_client)],
+) -> dict[str, object]:
+    qdrant_ok = True
+    try:
+        client.get_collections()
+    except Exception:
+        qdrant_ok = False
+
+    return {
+        "status": "ok" if qdrant_ok else "degraded",
+        "qdrant_connected": qdrant_ok,
+        "environment": settings.environment,
+        "llm_provider": settings.llm_provider,
+        "embedding_provider": settings.embedding_provider,
+    }
+
+
+@app.post("/ingest", response_model=IngestResponse)
+def ingest_documents(
+    request: IngestRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+    indexer: Annotated[QdrantIndexer, Depends(get_indexer)],
+) -> IngestResponse:
+    target_path = Path(request.path)
+    try:
+        documents = load_documents(target_path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    chunker = RecursiveChunker(
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    chunks = chunker.chunk_documents(documents)
+    indexed_count = indexer.index_chunks(chunks)
+
+    return IngestResponse(
+        documents_loaded=len(documents),
+        chunks_indexed=indexed_count,
+        collection=settings.qdrant_collection,
+    )
+
+
+@app.post("/query", response_model=AnswerResponse)
+def query_rag(
+    request: QueryRequest,
+    retriever: Annotated[QdrantRetriever, Depends(get_retriever)],
+    generator: Annotated[GroundedGenerator, Depends(get_generator)],
+) -> AnswerResponse:
+    chunks = retriever.retrieve(
+        query=request.question,
+        top_k=request.top_k,
+        source_filter=request.source_filter,
+    )
+    return generator.generate(question=request.question, chunks=chunks)
