@@ -1,6 +1,6 @@
 # enterprise-rag-eval-pipeline
 
-A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, and strict grounding guardrails.
+A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, Hybrid Search, Reranking, and an MCP server.
 
 ## Current Status
 
@@ -12,17 +12,26 @@ A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF a
 - FastAPI service (`GET /health`, `POST /ingest`, `POST /query`) with dependency injection
 - Automated `ruff` lint/format checks and `pytest` suite via GitHub Actions
 
-**Next (Phase 2):**
+**Phase 2 (Complete):**
+- Hybrid Search combining named `dense` vectors with `BM25HashSparseEncoder` (`sparse` vectors + Qdrant `Modifier.IDF`) using `Prefetch` and `Fusion.RRF`
+- Two-stage retrieval with `RerankerProvider` (`LexicalCrossReranker` / `NoOpReranker`) slicing top `top_k` candidates down to `rerank_top_n`
+- Model Context Protocol (MCP) server exposing `search_knowledge_base` with per-attempt timeout and retry backoff
+
+**Next (Phase 3):**
 - Evaluation harness (`Recall@K`, grounding accuracy, citation precision) against a golden dataset
 
 ## Architecture
 
 ```text
 Offline Ingestion:
-  data/*.md, *.pdf -> loader -> RecursiveChunker (uuid5) -> EmbeddingProvider -> QdrantIndexer -> Qdrant
+  data/*.md, *.pdf -> loader -> RecursiveChunker (uuid5)
+    -> EmbeddingProvider (dense) + BM25HashSparseEncoder (sparse)
+    -> QdrantIndexer -> Qdrant
 
-Online Query:
-  POST /query -> QdrantRetriever (score_threshold + filter) -> GroundedGenerator -> AnswerResponse
+Online Query (FastAPI / MCP):
+  Question -> QdrantRetriever (Prefetch dense + sparse -> Fusion.RRF)
+    -> RerankerProvider (top_k -> top_n)
+    -> GroundedGenerator -> AnswerResponse
 ```
 
 ### Project Layout
@@ -35,15 +44,19 @@ Online Query:
 │   ├── ingestion/
 │   │   ├── loader.py          # Markdown & page-aware PDF loader
 │   │   ├── chunker.py         # Recursive splitter with overlap & deterministic IDs
-│   │   └── indexer.py         # Batched Qdrant collection setup & upsert
+│   │   └── indexer.py         # Batched Qdrant named dense + sparse upsert
 │   ├── rag/
 │   │   ├── embeddings.py      # Gemini, OpenAI, and deterministic mock embeddings
-│   │   ├── retriever.py       # Qdrant query_points with score threshold & source filter
+│   │   ├── sparse.py          # Deterministic BM25-TF sparse encoder with stopword filtering
+│   │   ├── retriever.py       # Hybrid Qdrant retriever (Prefetch + Fusion.RRF)
+│   │   ├── reranker.py        # RerankerProvider protocol & LexicalCrossReranker
 │   │   ├── generator.py       # GroundedGenerator + Gemini/OpenAI/Mock LLM adapters
 │   │   └── schemas.py         # Pydantic v2 request/response & grounding validator
-│   └── api/
-│       └── main.py            # FastAPI endpoints and dependency wiring
-├── tests/                     # Unit & FastAPI integration tests (in-memory Qdrant)
+│   ├── api/
+│   │   └── main.py            # FastAPI endpoints and dependency wiring
+│   └── mcp/
+│       └── server.py          # FastMCP server exposing search_knowledge_base
+├── tests/                     # Unit, hybrid/rerank, MCP, and API integration tests
 ├── docker-compose.yml         # Local Qdrant service (v1.13.4)
 ├── pyproject.toml             # Ruff & Pytest configuration
 └── requirements.txt
@@ -70,7 +83,7 @@ Copy-Item .env.example .env
 
 Use `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=mock` for offline testing, or set `gemini` / `openai` with the corresponding API key.
 
-### 3. Run the API
+### 3. Run the FastAPI Service
 
 ```powershell
 uvicorn src.api.main:app --reload
@@ -93,22 +106,13 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8000/query `
   -Body $body | ConvertTo-Json -Depth 5
 ```
 
-Example response:
+### 5. Run the MCP Server
 
-```json
-{
-  "answer": "The system uses a token bucket algorithm to control request rates.",
-  "citations": [
-    {
-      "chunk_id": "4e263d2f-7625-5379-ad75-10850011f7aa",
-      "source": "sample_architecture.md",
-      "page": null,
-      "quote": "The system uses a token bucket algorithm to control request rates for each API client."
-    }
-  ],
-  "grounded": true
-}
+```powershell
+python -m src.mcp.server
 ```
+
+Exposes the `search_knowledge_base(question, top_k=10, source_filter=None)` tool over stdio for MCP-compatible agents.
 
 ## Verification
 

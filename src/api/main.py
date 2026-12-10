@@ -11,6 +11,7 @@ from src.ingestion.indexer import QdrantIndexer
 from src.ingestion.loader import load_documents
 from src.rag.embeddings import EmbeddingProvider, build_embedding_provider
 from src.rag.generator import GroundedGenerator, build_llm_provider
+from src.rag.reranker import RerankerProvider, build_reranker_provider
 from src.rag.retriever import QdrantRetriever
 from src.rag.schemas import AnswerResponse, IngestRequest, IngestResponse, QueryRequest
 
@@ -27,6 +28,12 @@ app = FastAPI(
 @lru_cache
 def _cached_qdrant_client(url: str) -> QdrantClient:
     return QdrantClient(url=url)
+
+
+def get_reranker(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> RerankerProvider:
+    return build_reranker_provider(settings)
 
 
 def get_qdrant_client(
@@ -90,6 +97,7 @@ def health_check(
         "environment": settings.environment,
         "llm_provider": settings.llm_provider,
         "embedding_provider": settings.embedding_provider,
+        "reranker_provider": settings.reranker_provider,
     }
 
 
@@ -122,12 +130,19 @@ def ingest_documents(
 @app.post("/query", response_model=AnswerResponse)
 def query_rag(
     request: QueryRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
     retriever: Annotated[QdrantRetriever, Depends(get_retriever)],
+    reranker: Annotated[RerankerProvider, Depends(get_reranker)],
     generator: Annotated[GroundedGenerator, Depends(get_generator)],
 ) -> AnswerResponse:
-    chunks = retriever.retrieve(
+    candidates = retriever.retrieve(
         query=request.question,
         top_k=request.top_k,
         source_filter=request.source_filter,
     )
-    return generator.generate(question=request.question, chunks=chunks)
+    reranked = reranker.rerank(
+        query=request.question,
+        chunks=candidates,
+        top_n=settings.rerank_top_n,
+    )
+    return generator.generate(question=request.question, chunks=reranked)

@@ -17,10 +17,6 @@ class Settings(BaseSettings):
     app_name: str = "enterprise-rag-eval-pipeline"
     environment: Literal["local", "staging", "production"] = "local"
 
-    # Application
-    app_name: str = "enterprise-rag-eval-pipeline"
-    environment: Literal["local", "staging", "production"] = "local"
-
     # Qdrant Vector DB
     qdrant_url: str = "http://localhost:6333"
     qdrant_collection: str = "enterprise_docs"
@@ -29,9 +25,11 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=800, ge=100, le=4000)
     chunk_overlap: int = Field(default=120, ge=0, le=1000)
 
-    # Retrieval
-    top_k: int = Field(default=5, ge=1, le=20)
+    # Retrieval & Reranking
+    top_k: int = Field(default=10, ge=1, le=50)
     min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+    rerank_top_n: int = Field(default=3, ge=1, le=20)
+    reranker_provider: Literal["lexical", "none"] = "lexical"
 
     # Provider-Agnostic LLM & Embeddings
     llm_provider: Literal["gemini", "openai", "mock"] = "mock"
