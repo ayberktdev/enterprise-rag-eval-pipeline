@@ -1,0 +1,86 @@
+[
+  {
+    "id": "eval-01",
+    "question": "Which algorithm does the rate-limiting system use to control request rates?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["token", "bucket"]
+  },
+  {
+    "id": "eval-02",
+    "question": "How are request limits assigned to each API client?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["subscription", "tier"]
+  },
+  {
+    "id": "eval-03",
+    "question": "Where is rate limiting enforced before requests reach backend services?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["api", "gateway"]
+  },
+  {
+    "id": "eval-04",
+    "question": "Which distributed storage layer tracks request counts across gateway instances?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["redis"]
+  },
+  {
+    "id": "eval-05",
+    "question": "How is each client identified by the rate-limiting gateway?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["api", "key"]
+  },
+  {
+    "id": "eval-06",
+    "question": "What HTTP status code and header are returned when a client exceeds its quota?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["429", "retry-after"]
+  },
+  {
+    "id": "eval-07",
+    "question": "Can administrators update request limits without restarting services?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["dynamically", "restarting"]
+  },
+  {
+    "id": "eval-08",
+    "question": "How are Redis failures handled to prevent uncontrolled traffic?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["fallback", "policy"]
+  },
+  {
+    "id": "eval-09",
+    "question": "Why are all rate-limit events logged and monitored?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["suspicious", "abuse"]
+  },
+  {
+    "id": "eval-10",
+    "question": "What is the PostgreSQL database backup retention period in days?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-11",
+    "question": "Which Kubernetes ingress controller version is deployed in production?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-12",
+    "question": "What is the recipe for chocolate lava cake?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  }
+]

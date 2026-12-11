@@ -9,8 +9,16 @@ from src.config import Settings, get_settings
 from src.ingestion.chunker import RecursiveChunker
 from src.ingestion.indexer import QdrantIndexer
 from src.ingestion.loader import load_documents
+from src.observability.tracer import (
+    InMemoryTraceRecorder,
+    QueryTrace,
+    StepTimer,
+    estimate_cost_usd,
+    estimate_tokens,
+)
 from src.rag.embeddings import EmbeddingProvider, build_embedding_provider
 from src.rag.generator import GroundedGenerator, build_llm_provider
+from src.rag.guardrails import INJECTION_BLOCK_MESSAGE, PromptInjectionGuard
 from src.rag.reranker import RerankerProvider, build_reranker_provider
 from src.rag.retriever import QdrantRetriever
 from src.rag.schemas import AnswerResponse, IngestRequest, IngestResponse, QueryRequest
@@ -80,6 +88,15 @@ def get_generator(
     return GroundedGenerator(llm=build_llm_provider(settings))
 
 
+def get_guardrail() -> PromptInjectionGuard:
+    return PromptInjectionGuard()
+
+
+@lru_cache
+def get_trace_recorder() -> InMemoryTraceRecorder:
+    return InMemoryTraceRecorder()
+
+
 @app.get("/health")
 def health_check(
     settings: Annotated[Settings, Depends(get_settings)],
@@ -134,15 +151,69 @@ def query_rag(
     retriever: Annotated[QdrantRetriever, Depends(get_retriever)],
     reranker: Annotated[RerankerProvider, Depends(get_reranker)],
     generator: Annotated[GroundedGenerator, Depends(get_generator)],
+    guardrail: Annotated[PromptInjectionGuard, Depends(get_guardrail)],
+    recorder: Annotated[InMemoryTraceRecorder, Depends(get_trace_recorder)],
 ) -> AnswerResponse:
-    candidates = retriever.retrieve(
-        query=request.question,
-        top_k=request.top_k,
-        source_filter=request.source_filter,
+    with StepTimer() as total_timer:
+        guard_result = guardrail.inspect(request.question)
+        if not guard_result.allowed:
+            recorder.export(
+                QueryTrace(
+                    question=request.question,
+                    total_ms=total_timer.elapsed_ms,
+                    grounded=False,
+                    blocked_by_guardrail=True,
+                    guardrail_rule=guard_result.matched_rule,
+                )
+            )
+            return AnswerResponse(
+                answer=INJECTION_BLOCK_MESSAGE,
+                citations=[],
+                grounded=False,
+            )
+
+        with StepTimer() as retrieval_timer:
+            candidates = retriever.retrieve(
+                query=request.question,
+                top_k=request.top_k,
+                source_filter=request.source_filter,
+            )
+
+        with StepTimer() as rerank_timer:
+            reranked = reranker.rerank(
+                query=request.question,
+                chunks=candidates,
+                top_n=settings.rerank_top_n,
+            )
+
+        with StepTimer() as generation_timer:
+            answer = generator.generate(question=request.question, chunks=reranked)
+
+    prompt_text = request.question + " " + " ".join(c.content for c in reranked)
+    prompt_tokens = estimate_tokens(prompt_text)
+    completion_tokens = estimate_tokens(answer.answer)
+
+    recorder.export(
+        QueryTrace(
+            question=request.question,
+            retrieval_ms=retrieval_timer.elapsed_ms,
+            rerank_ms=rerank_timer.elapsed_ms,
+            generation_ms=generation_timer.elapsed_ms,
+            total_ms=total_timer.elapsed_ms,
+            retrieved_count=len(candidates),
+            reranked_count=len(reranked),
+            prompt_tokens_est=prompt_tokens,
+            completion_tokens_est=completion_tokens,
+            estimated_cost_usd=estimate_cost_usd(prompt_tokens, completion_tokens),
+            grounded=answer.grounded,
+        )
     )
-    reranked = reranker.rerank(
-        query=request.question,
-        chunks=candidates,
-        top_n=settings.rerank_top_n,
-    )
-    return generator.generate(question=request.question, chunks=reranked)
+    return answer
+
+
+@app.get("/traces", response_model=list[QueryTrace])
+def list_recent_traces(
+    recorder: Annotated[InMemoryTraceRecorder, Depends(get_trace_recorder)],
+    limit: int = 20,
+) -> list[QueryTrace]:
+    return recorder.recent(limit=limit)

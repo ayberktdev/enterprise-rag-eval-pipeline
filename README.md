@@ -1,6 +1,6 @@
 # enterprise-rag-eval-pipeline
 
-A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, Hybrid Search, Reranking, and an MCP server.
+A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, Hybrid Search, Reranking, MCP server, input guardrails, observability tracing, and an automated evaluation harness.
 
 ## Current Status
 
@@ -14,11 +14,13 @@ A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF a
 
 **Phase 2 (Complete):**
 - Hybrid Search combining named `dense` vectors with `BM25HashSparseEncoder` (`sparse` vectors + Qdrant `Modifier.IDF`) using `Prefetch` and `Fusion.RRF`
-- Two-stage retrieval with `RerankerProvider` (`LexicalCrossReranker` / `NoOpReranker`) slicing top `top_k` candidates down to `rerank_top_n`
+- Two-stage retrieval with `RerankerProvider` (`LexicalCrossReranker` / `NoOpReranker`) slicing `top_k` candidates down to `rerank_top_n`
 - Model Context Protocol (MCP) server exposing `search_knowledge_base` with per-attempt timeout and retry backoff
 
-**Next (Phase 3):**
-- Evaluation harness (`Recall@K`, grounding accuracy, citation precision) against a golden dataset
+**Phase 3 (Complete):**
+- Deterministic input guardrail (`PromptInjectionGuard`) blocking prompt injection and jailbreak patterns before retrieval
+- Step-level observability (`StepTimer`, `QueryTrace`, `InMemoryTraceRecorder`, optional `LangfuseTraceExporter`) exposed via `GET /traces`
+- Automated evaluation harness (`RAGEvaluator`) over a 12-case golden dataset (`data/eval/golden_dataset.json`) measuring retrieval hit-rate, grounding accuracy, faithfulness, and answer relevance with `HeuristicJudge` (offline/CI) and `LLMJudge` (Gemini)
 
 ## Architecture
 
@@ -29,36 +31,43 @@ Offline Ingestion:
     -> QdrantIndexer -> Qdrant
 
 Online Query (FastAPI / MCP):
-  Question -> QdrantRetriever (Prefetch dense + sparse -> Fusion.RRF)
+  Question -> PromptInjectionGuard -> QdrantRetriever (Prefetch dense + sparse -> Fusion.RRF)
     -> RerankerProvider (top_k -> top_n)
-    -> GroundedGenerator -> AnswerResponse
+    -> GroundedGenerator -> AnswerResponse (+ QueryTrace via StepTimer)
 ```
 
 ### Project Layout
 
 ```text
-├── .github/workflows/ci.yml   # Ruff lint/format + Pytest CI
-├── data/                      # Sample technical documents
+├── .github/workflows/ci.yml        # Ruff lint/format + Pytest CI
+├── data/
+│   ├── sample_architecture.md      # Sample technical document
+│   └── eval/golden_dataset.json    # 12-case positive + out-of-scope eval dataset
 ├── src/
-│   ├── config.py              # pydantic-settings configuration with SecretStr
+│   ├── config.py                   # pydantic-settings configuration with SecretStr
 │   ├── ingestion/
-│   │   ├── loader.py          # Markdown & page-aware PDF loader
-│   │   ├── chunker.py         # Recursive splitter with overlap & deterministic IDs
-│   │   └── indexer.py         # Batched Qdrant named dense + sparse upsert
+│   │   ├── loader.py               # Markdown & page-aware PDF loader
+│   │   ├── chunker.py              # Recursive splitter with overlap & deterministic IDs
+│   │   └── indexer.py              # Batched Qdrant named dense + sparse upsert
 │   ├── rag/
-│   │   ├── embeddings.py      # Gemini, OpenAI, and deterministic mock embeddings
-│   │   ├── sparse.py          # Deterministic BM25-TF sparse encoder with stopword filtering
-│   │   ├── retriever.py       # Hybrid Qdrant retriever (Prefetch + Fusion.RRF)
-│   │   ├── reranker.py        # RerankerProvider protocol & LexicalCrossReranker
-│   │   ├── generator.py       # GroundedGenerator + Gemini/OpenAI/Mock LLM adapters
-│   │   └── schemas.py         # Pydantic v2 request/response & grounding validator
+│   │   ├── embeddings.py           # Gemini, OpenAI, and deterministic mock embeddings
+│   │   ├── sparse.py               # Deterministic BM25-TF sparse encoder with stopword filtering
+│   │   ├── retriever.py            # Hybrid Qdrant retriever (Prefetch + Fusion.RRF)
+│   │   ├── reranker.py             # RerankerProvider protocol & LexicalCrossReranker
+│   │   ├── guardrails.py           # PromptInjectionGuard input safety filter
+│   │   ├── generator.py            # GroundedGenerator + Gemini/OpenAI/Mock LLM adapters
+│   │   └── schemas.py              # Pydantic v2 request/response & grounding validator
+│   ├── observability/
+│   │   └── tracer.py               # StepTimer, QueryTrace, InMemoryTraceRecorder, Langfuse hook
+│   ├── eval/
+│   │   └── evaluator.py            # RAGEvaluator, HeuristicJudge, LLMJudge, JSON/MD reports
 │   ├── api/
-│   │   └── main.py            # FastAPI endpoints and dependency wiring
+│   │   └── main.py                 # FastAPI endpoints (/health, /ingest, /query, /traces)
 │   └── mcp/
-│       └── server.py          # FastMCP server exposing search_knowledge_base
-├── tests/                     # Unit, hybrid/rerank, MCP, and API integration tests
-├── docker-compose.yml         # Local Qdrant service (v1.13.4)
-├── pyproject.toml             # Ruff & Pytest configuration
+│       └── server.py               # FastMCP server exposing search_knowledge_base
+├── tests/                          # Unit, hybrid/rerank, MCP, eval, guardrails, API tests
+├── docker-compose.yml              # Local Qdrant service (v1.13.4)
+├── pyproject.toml                  # Ruff & Pytest configuration
 └── requirements.txt
 ```
 
@@ -91,7 +100,7 @@ uvicorn src.api.main:app --reload
 
 Swagger UI is available at `http://localhost:8000/docs`.
 
-### 4. Ingest and Query
+### 4. Ingest, Query, and Inspect Traces
 
 ```powershell
 # Ingest documents from data/
@@ -104,6 +113,9 @@ $body = @{ question = "Which algorithm is used for rate limiting?" } | ConvertTo
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/query `
   -ContentType "application/json" `
   -Body $body | ConvertTo-Json -Depth 5
+
+# Inspect recent step-level latency and token traces
+Invoke-RestMethod -Uri http://localhost:8000/traces | ConvertTo-Json -Depth 5
 ```
 
 ### 5. Run the MCP Server
