@@ -2,6 +2,11 @@
 
 A production-oriented Retrieval-Augmented Generation (RAG) system for technical PDF and Markdown documentation, built with FastAPI, Qdrant Hybrid Search (Dense + Sparse BM25 RRF), Two-Stage Reranking, Pydantic v2 Strict Grounding, Input Guardrails, TTL/LRU Query Caching, Langfuse v3 Observability, an MCP Server, and a CI-gated Evaluation & Ablation Harness.
 
+## Demo
+https://github.com/user-attachments/assets/b83a79e1-05d0-4296-9bba-c2647367689c
+
+
+
 ## Architecture
 
 ```mermaid
