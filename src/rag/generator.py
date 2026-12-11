@@ -4,7 +4,7 @@ from src.config import Settings
 from src.rag.schemas import AnswerResponse, Citation, RetrievedChunk
 
 INSUFFICIENT_CONTEXT_ANSWER = (
-    "Sağlanan dokümanlarda bu soruyu yanıtlamak için yeterli bilgi bulunamadı."
+    "The provided documents do not contain sufficient information to answer this question."
 )
 
 STRICT_GROUNDING_SYSTEM_PROMPT = """\
@@ -16,6 +16,7 @@ Rules:
    source, page, and a short verbatim quote from the supporting chunk.
 4. If the provided context does not contain enough information to answer the question reliably,
    set grounded=false, citations=[], and state that the documents lack sufficient information.
+5. Always respond in the same language as the user's question.
 """
 
 

@@ -10,8 +10,8 @@ class GuardrailResult:
 
 
 INJECTION_BLOCK_MESSAGE = (
-    "Güvenlik politikası gereği bu istek işlenemedi. "
-    "Lütfen yalnızca teknik dokümanlarla ilgili sorular sorun."
+    "Request blocked by security policy. "
+    "Please ask questions strictly related to the technical documentation."
 )
 
 

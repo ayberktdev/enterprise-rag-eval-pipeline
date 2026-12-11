@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RetrievedChunk(BaseModel):
@@ -33,6 +33,14 @@ class AnswerResponse(BaseModel):
 
 
 class QueryRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "question": "What triggers error ERR-4092 and what HTTP status does it return?"
+            }
+        }
+    )
+
     question: str = Field(..., min_length=3, max_length=2000)
     top_k: int | None = Field(default=None, ge=1, le=20)
     source_filter: str | None = None
