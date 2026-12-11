@@ -1,6 +1,6 @@
 # enterprise-rag-eval-pipeline
 
-A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, Hybrid Search, Reranking, MCP server, input guardrails, observability tracing, and an automated evaluation harness.
+A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF and Markdown documentation, built with FastAPI, Pydantic v2 structured outputs, Hybrid Search, Reranking, MCP server, input guardrails, Langfuse observability, and a CI-gated evaluation harness.
 
 ## Current Status
 
@@ -19,8 +19,8 @@ A Qdrant-backed Retrieval-Augmented Generation (RAG) service for technical PDF a
 
 **Phase 3 (Complete):**
 - Deterministic input guardrail (`PromptInjectionGuard`) blocking prompt injection and jailbreak patterns before retrieval
-- Step-level observability (`StepTimer`, `QueryTrace`, `InMemoryTraceRecorder`, optional `LangfuseTraceExporter`) exposed via `GET /traces`
-- Automated evaluation harness (`RAGEvaluator`) over a 12-case golden dataset (`data/eval/golden_dataset.json`) measuring retrieval hit-rate, grounding accuracy, faithfulness, and answer relevance with `HeuristicJudge` (offline/CI) and `LLMJudge` (Gemini)
+- Step-level observability (`StepTimer`, `QueryTrace`, `CompositeTraceRecorder`, `LangfuseTraceExporter` v3 spans/generations, `GET /traces`)
+- CI-gated regression evaluation harness (`RAGEvaluator`, `python -m src.eval.runner`) over a 35-case multi-document golden dataset (`data/eval/golden_dataset.json`) measuring retrieval hit-rate, context precision, grounding accuracy, faithfulness, and answer relevance
 
 ## Architecture
 
@@ -33,16 +33,18 @@ Offline Ingestion:
 Online Query (FastAPI / MCP):
   Question -> PromptInjectionGuard -> QdrantRetriever (Prefetch dense + sparse -> Fusion.RRF)
     -> RerankerProvider (top_k -> top_n)
-    -> GroundedGenerator -> AnswerResponse (+ QueryTrace via StepTimer)
+    -> GroundedGenerator -> AnswerResponse (+ QueryTrace -> InMemory + Langfuse)
 ```
 
 ### Project Layout
 
 ```text
-├── .github/workflows/ci.yml        # Ruff lint/format + Pytest CI
+├── .github/workflows/ci.yml        # Ruff lint/format + Pytest + Regression Eval Gate
 ├── data/
-│   ├── sample_architecture.md      # Sample technical document
-│   └── eval/golden_dataset.json    # 12-case positive + out-of-scope eval dataset
+│   ├── sample_architecture.md      # API rate-limiting architecture doc
+│   ├── incident_error_codes.md     # Gateway error runbook (ERR-4092, ERR-5001, etc.)
+│   ├── security_auth_policy.md     # OAuth2/JWT, mTLS, RBAC & audit policy
+│   └── eval/golden_dataset.json    # 35-case positive + out-of-scope eval dataset
 ├── src/
 │   ├── config.py                   # pydantic-settings configuration with SecretStr
 │   ├── ingestion/
@@ -58,9 +60,10 @@ Online Query (FastAPI / MCP):
 │   │   ├── generator.py            # GroundedGenerator + Gemini/OpenAI/Mock LLM adapters
 │   │   └── schemas.py              # Pydantic v2 request/response & grounding validator
 │   ├── observability/
-│   │   └── tracer.py               # StepTimer, QueryTrace, InMemoryTraceRecorder, Langfuse hook
+│   │   └── tracer.py               # StepTimer, QueryTrace, CompositeTraceRecorder, LangfuseTraceExporter
 │   ├── eval/
-│   │   └── evaluator.py            # RAGEvaluator, HeuristicJudge, LLMJudge, JSON/MD reports
+│   │   ├── evaluator.py            # RAGEvaluator, HeuristicJudge, LLMJudge, JSON/MD reports
+│   │   └── runner.py               # CLI regression eval gate for CI
 │   ├── api/
 │   │   └── main.py                 # FastAPI endpoints (/health, /ingest, /query, /traces)
 │   └── mcp/
@@ -90,7 +93,7 @@ Copy `.env.example` to `.env`:
 Copy-Item .env.example .env
 ```
 
-Use `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=mock` for offline testing, or set `gemini` / `openai` with the corresponding API key.
+Use `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=mock` for offline testing, or set `gemini` / `openai` with the corresponding API key. To enable live Langfuse tracing, set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`.
 
 ### 3. Run the FastAPI Service
 
@@ -109,7 +112,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8000/ingest `
   -Body '{"path": "data"}'
 
 # Ask a grounded question
-$body = @{ question = "Which algorithm is used for rate limiting?" } | ConvertTo-Json
+$body = @{ question = "What triggers error ERR-4092?" } | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/query `
   -ContentType "application/json" `
   -Body $body | ConvertTo-Json -Depth 5
@@ -126,10 +129,11 @@ python -m src.mcp.server
 
 Exposes the `search_knowledge_base(question, top_k=10, source_filter=None)` tool over stdio for MCP-compatible agents.
 
-## Verification
+## Verification & Regression Eval
 
 ```powershell
 ruff check .
 ruff format --check .
 pytest -v
+python -m src.eval.runner --output-dir artifacts/eval
 ```

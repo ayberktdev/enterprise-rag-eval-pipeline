@@ -38,7 +38,7 @@
     "id": "eval-06",
     "question": "What HTTP status code and header are returned when a client exceeds its quota?",
     "expected_grounded": true,
-    "expected_sources": ["sample_architecture.md"],
+    "expected_sources": ["sample_architecture.md", "incident_error_codes.md"],
     "expected_keywords": ["429", "retry-after"]
   },
   {
@@ -64,21 +64,182 @@
   },
   {
     "id": "eval-10",
+    "question": "What triggers error ERR-4092 in the API gateway?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["err-4092", "redis"]
+  },
+  {
+    "id": "eval-11",
+    "question": "Which dimension should on-call engineers inspect in Grafana for ERR-4092?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["tenant_id", "grafana"]
+  },
+  {
+    "id": "eval-12",
+    "question": "What causes error ERR-5001 and what HTTP status does the gateway return?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["err-5001", "503"]
+  },
+  {
+    "id": "eval-13",
+    "question": "After how many consecutive 5xx responses does the circuit breaker trip for ERR-5001?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["5", "30-second"]
+  },
+  {
+    "id": "eval-14",
+    "question": "How long does the circuit breaker wait before entering a half-open state on ERR-5001?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["60", "half-open"]
+  },
+  {
+    "id": "eval-15",
+    "question": "What does error ERR-3018 indicate during Qdrant ingestion?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["err-3018", "embedding_dim"]
+  },
+  {
+    "id": "eval-16",
+    "question": "Which named vector keys must operators verify when resolving ERR-3018?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["dense", "sparse"]
+  },
+  {
+    "id": "eval-17",
+    "question": "Why is error ERR-1044 raised for an incoming bearer token?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["err-1044", "rs256"]
+  },
+  {
+    "id": "eval-18",
+    "question": "What signing algorithm is required for external OAuth2 JWT bearer tokens?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md", "incident_error_codes.md"],
+    "expected_keywords": ["rs256"]
+  },
+  {
+    "id": "eval-19",
+    "question": "How long do OAuth2 access tokens remain valid before expiring?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["15", "minutes"]
+  },
+  {
+    "id": "eval-20",
+    "question": "What is the expiration time and rotation rule for refresh tokens?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["24", "rotated"]
+  },
+  {
+    "id": "eval-21",
+    "question": "Where are static API keys permitted and how often must they be rotated?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["90", "days"]
+  },
+  {
+    "id": "eval-22",
+    "question": "What transport security is enforced between the API Gateway, RAG service, and Qdrant in production?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["mtls"]
+  },
+  {
+    "id": "eval-23",
+    "question": "Where is plaintext HTTP allowed according to the security policy?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["local", "127.0.0.1"]
+  },
+  {
+    "id": "eval-24",
+    "question": "Which RBAC role is required to call the document ingestion endpoint?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["rag:admin"]
+  },
+  {
+    "id": "eval-25",
+    "question": "Which RBAC role is required for query endpoints?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["rag:reader"]
+  },
+  {
+    "id": "eval-26",
+    "question": "How many days are immutable audit logs retained?",
+    "expected_grounded": true,
+    "expected_sources": ["security_auth_policy.md"],
+    "expected_keywords": ["365", "days"]
+  },
+  {
+    "id": "eval-27",
+    "question": "How quickly must clients refresh their token after ERR-1044?",
+    "expected_grounded": true,
+    "expected_sources": ["incident_error_codes.md"],
+    "expected_keywords": ["15", "seconds"]
+  },
+  {
+    "id": "eval-28",
+    "question": "How does the rate-limiting architecture protect against denial-of-service attacks?",
+    "expected_grounded": true,
+    "expected_sources": ["sample_architecture.md"],
+    "expected_keywords": ["availability", "scalability"]
+  },
+  {
+    "id": "eval-29",
     "question": "What is the PostgreSQL database backup retention period in days?",
     "expected_grounded": false,
     "expected_sources": [],
     "expected_keywords": []
   },
   {
-    "id": "eval-11",
+    "id": "eval-30",
     "question": "Which Kubernetes ingress controller version is deployed in production?",
     "expected_grounded": false,
     "expected_sources": [],
     "expected_keywords": []
   },
   {
-    "id": "eval-12",
+    "id": "eval-31",
     "question": "What is the recipe for chocolate lava cake?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-32",
+    "question": "Who won the 2024 Formula 1 constructors championship?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-33",
+    "question": "What is the Kafka consumer group rebalance timeout in milliseconds?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-34",
+    "question": "How much RAM is allocated to the Elasticsearch master nodes?",
+    "expected_grounded": false,
+    "expected_sources": [],
+    "expected_keywords": []
+  },
+  {
+    "id": "eval-35",
+    "question": "What is the default S3 Glacier archival tier transition window?",
     "expected_grounded": false,
     "expected_sources": [],
     "expected_keywords": []

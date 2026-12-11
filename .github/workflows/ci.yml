@@ -33,3 +33,6 @@ jobs:
 
       - name: Run unit & integration tests
         run: pytest -v
+
+      - name: Run regression evaluation gate
+        run: python -m src.eval.runner --output-dir artifacts/eval

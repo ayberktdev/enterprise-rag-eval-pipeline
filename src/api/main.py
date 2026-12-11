@@ -10,9 +10,10 @@ from src.ingestion.chunker import RecursiveChunker
 from src.ingestion.indexer import QdrantIndexer
 from src.ingestion.loader import load_documents
 from src.observability.tracer import (
-    InMemoryTraceRecorder,
+    CompositeTraceRecorder,
     QueryTrace,
     StepTimer,
+    build_trace_recorder,
     estimate_cost_usd,
     estimate_tokens,
 )
@@ -93,8 +94,26 @@ def get_guardrail() -> PromptInjectionGuard:
 
 
 @lru_cache
-def get_trace_recorder() -> InMemoryTraceRecorder:
-    return InMemoryTraceRecorder()
+def _cached_trace_recorder(
+    public_key: str,
+    secret_key: str,
+    host: str,
+) -> CompositeTraceRecorder:
+    return build_trace_recorder(
+        Settings(
+            langfuse_public_key=public_key or None,
+            langfuse_secret_key=secret_key or None,
+            langfuse_host=host,
+        )
+    )
+
+
+def get_trace_recorder(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CompositeTraceRecorder:
+    pub = settings.langfuse_public_key.get_secret_value() if settings.langfuse_public_key else ""
+    sec = settings.langfuse_secret_key.get_secret_value() if settings.langfuse_secret_key else ""
+    return _cached_trace_recorder(pub, sec, settings.langfuse_host)
 
 
 @app.get("/health")
@@ -152,7 +171,7 @@ def query_rag(
     reranker: Annotated[RerankerProvider, Depends(get_reranker)],
     generator: Annotated[GroundedGenerator, Depends(get_generator)],
     guardrail: Annotated[PromptInjectionGuard, Depends(get_guardrail)],
-    recorder: Annotated[InMemoryTraceRecorder, Depends(get_trace_recorder)],
+    recorder: Annotated[CompositeTraceRecorder, Depends(get_trace_recorder)],
 ) -> AnswerResponse:
     with StepTimer() as total_timer:
         guard_result = guardrail.inspect(request.question)
@@ -160,6 +179,7 @@ def query_rag(
             recorder.export(
                 QueryTrace(
                     question=request.question,
+                    llm_model=settings.llm_model,
                     total_ms=total_timer.elapsed_ms,
                     grounded=False,
                     blocked_by_guardrail=True,
@@ -196,6 +216,7 @@ def query_rag(
     recorder.export(
         QueryTrace(
             question=request.question,
+            llm_model=settings.llm_model,
             retrieval_ms=retrieval_timer.elapsed_ms,
             rerank_ms=rerank_timer.elapsed_ms,
             generation_ms=generation_timer.elapsed_ms,
@@ -213,7 +234,7 @@ def query_rag(
 
 @app.get("/traces", response_model=list[QueryTrace])
 def list_recent_traces(
-    recorder: Annotated[InMemoryTraceRecorder, Depends(get_trace_recorder)],
+    recorder: Annotated[CompositeTraceRecorder, Depends(get_trace_recorder)],
     limit: int = 20,
 ) -> list[QueryTrace]:
     return recorder.recent(limit=limit)

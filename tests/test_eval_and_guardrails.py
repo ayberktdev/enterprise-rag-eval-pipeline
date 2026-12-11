@@ -9,7 +9,11 @@ from src.eval.evaluator import RAGEvaluator, load_golden_dataset
 from src.ingestion.chunker import RecursiveChunker
 from src.ingestion.indexer import QdrantIndexer
 from src.ingestion.loader import load_documents
-from src.observability.tracer import InMemoryTraceRecorder
+from src.observability.tracer import (
+    CompositeTraceRecorder,
+    LangfuseTraceExporter,
+    QueryTrace,
+)
 from src.rag.embeddings import MockEmbeddingProvider
 from src.rag.generator import GroundedGenerator, MockLLMProvider
 from src.rag.guardrails import INJECTION_BLOCK_MESSAGE, PromptInjectionGuard
@@ -43,7 +47,7 @@ def test_api_blocks_prompt_injection_and_records_traces(tmp_path: Path) -> None:
     )
 
     memory_client = QdrantClient(":memory:")
-    recorder = InMemoryTraceRecorder()
+    recorder = CompositeTraceRecorder()
     test_settings = Settings(
         environment="local",
         qdrant_collection="trace_test",
@@ -99,7 +103,7 @@ def test_api_blocks_prompt_injection_and_records_traces(tmp_path: Path) -> None:
 def test_golden_dataset_evaluation_meets_quality_thresholds(tmp_path: Path) -> None:
     dataset_path = Path("data/eval/golden_dataset.json")
     cases = load_golden_dataset(dataset_path)
-    assert len(cases) >= 12
+    assert len(cases) >= 35
 
     settings = Settings(
         chunk_size=350,
@@ -114,7 +118,7 @@ def test_golden_dataset_evaluation_meets_quality_thresholds(tmp_path: Path) -> N
 
     client = QdrantClient(":memory:")
     embedder = MockEmbeddingProvider(dim=settings.embedding_dim)
-    docs = load_documents(Path("data/sample_architecture.md"))
+    docs = load_documents(Path("data"))
     chunks = RecursiveChunker(
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
@@ -144,6 +148,7 @@ def test_golden_dataset_evaluation_meets_quality_thresholds(tmp_path: Path) -> N
 
     assert report.total_cases == len(cases)
     assert report.retrieval_hit_rate >= 0.85
+    assert report.avg_context_precision >= 0.60
     assert report.grounding_accuracy >= 0.85
     assert report.avg_faithfulness >= 0.70
     assert report.avg_answer_relevance >= 0.70
@@ -152,3 +157,61 @@ def test_golden_dataset_evaluation_meets_quality_thresholds(tmp_path: Path) -> N
     assert json_path.exists()
     assert md_path.exists()
     assert "RAG Evaluation Report" in md_path.read_text(encoding="utf-8")
+
+
+def test_langfuse_exporter_and_fail_open_composite_recorder() -> None:
+    recorded_calls: list[tuple[str, dict[str, object]]] = []
+
+    class DummyContext:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    class DummyLangfuseClient:
+        def start_as_current_span(self, **kwargs: object) -> DummyContext:
+            recorded_calls.append(("span", kwargs))
+            return DummyContext()
+
+        def start_as_current_generation(self, **kwargs: object) -> DummyContext:
+            recorded_calls.append(("generation", kwargs))
+            return DummyContext()
+
+    class BrokenExporter:
+        def export(self, trace: QueryTrace) -> None:
+            raise RuntimeError("Langfuse unreachable")
+
+    langfuse_exporter = LangfuseTraceExporter(
+        public_key="pk-test",
+        secret_key="sk-test",
+        client=DummyLangfuseClient(),
+    )
+    composite = CompositeTraceRecorder(exporters=[langfuse_exporter, BrokenExporter()])
+
+    trace = QueryTrace(
+        question="What triggers ERR-4092?",
+        llm_model="gemini-3.5-flash-lite",
+        retrieval_ms=12.4,
+        rerank_ms=1.8,
+        generation_ms=145.0,
+        total_ms=160.2,
+        retrieved_count=5,
+        reranked_count=3,
+        prompt_tokens_est=120,
+        completion_tokens_est=40,
+        estimated_cost_usd=0.000028,
+        grounded=True,
+    )
+    composite.export(trace)
+
+    assert len(composite.recent()) == 1
+    assert [name for _, kw in recorded_calls for name in [str(kw["name"])]] == [
+        "rag_query",
+        "retrieval",
+        "rerank",
+        "llm_generation",
+    ]
+    gen_kwargs = recorded_calls[3][1]
+    assert gen_kwargs["usage_details"] == {"input": 120, "output": 40}
+    assert gen_kwargs["cost_details"] == {"total": 0.000028}

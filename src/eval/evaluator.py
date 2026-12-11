@@ -34,6 +34,7 @@ class EvalCaseResult(BaseModel):
     actual_grounded: bool
     grounding_match: bool
     retrieval_hit: bool
+    context_precision: float
     faithfulness: float
     answer_relevance: float
     retrieved_sources: list[str]
@@ -43,6 +44,7 @@ class EvalCaseResult(BaseModel):
 class EvalReport(BaseModel):
     total_cases: int
     retrieval_hit_rate: float
+    avg_context_precision: float
     grounding_accuracy: float
     avg_faithfulness: float
     avg_answer_relevance: float
@@ -54,18 +56,19 @@ class EvalReport(BaseModel):
             "",
             f"- **Total Cases:** {self.total_cases}",
             f"- **Retrieval Hit-Rate:** {self.retrieval_hit_rate:.2%}",
+            f"- **Avg Context Precision:** {self.avg_context_precision:.3f}",
             f"- **Grounding Accuracy:** {self.grounding_accuracy:.2%}",
             f"- **Avg Faithfulness:** {self.avg_faithfulness:.3f}",
             f"- **Avg Answer Relevance:** {self.avg_answer_relevance:.3f}",
             "",
-            "| Case | Expected Grounded | Actual Grounded | Hit | Faithfulness | Relevance |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| Case | Expected | Actual | Hit | Ctx Prec | Faithfulness | Relevance |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for r in self.results:
             lines.append(
                 f"| {r.case_id} | {r.expected_grounded} | {r.actual_grounded} | "
                 f"{'PASS' if r.retrieval_hit else 'FAIL'} | "
-                f"{r.faithfulness:.2f} | {r.answer_relevance:.2f} |"
+                f"{r.context_precision:.2f} | {r.faithfulness:.2f} | {r.answer_relevance:.2f} |"
             )
         return "\n".join(lines) + "\n"
 
@@ -210,6 +213,7 @@ class RAGEvaluator:
             return EvalReport(
                 total_cases=0,
                 retrieval_hit_rate=0.0,
+                avg_context_precision=0.0,
                 grounding_accuracy=0.0,
                 avg_faithfulness=0.0,
                 avg_answer_relevance=0.0,
@@ -234,8 +238,11 @@ class RAGEvaluator:
                 retrieval_hit = any(src in retrieved_sources for src in case.expected_sources)
                 if retrieval_hit:
                     positive_hits += 1
+                relevant_reranked = sum(1 for c in reranked if c.source in case.expected_sources)
+                ctx_precision = (relevant_reranked / len(reranked)) if reranked else 0.0
             else:
                 retrieval_hit = not answer.grounded
+                ctx_precision = 1.0 if not answer.grounded else 0.0
 
             results.append(
                 EvalCaseResult(
@@ -245,6 +252,7 @@ class RAGEvaluator:
                     actual_grounded=answer.grounded,
                     grounding_match=(answer.grounded == case.expected_grounded),
                     retrieval_hit=retrieval_hit,
+                    context_precision=round(ctx_precision, 4),
                     faithfulness=scores.faithfulness,
                     answer_relevance=scores.answer_relevance,
                     retrieved_sources=retrieved_sources,
@@ -254,6 +262,7 @@ class RAGEvaluator:
 
         n = len(results)
         hit_rate = (positive_hits / positive_total) if positive_total else 1.0
+        avg_ctx_prec = sum(r.context_precision for r in results) / n
         grounding_acc = sum(1 for r in results if r.grounding_match) / n
         avg_faith = sum(r.faithfulness for r in results) / n
         avg_rel = sum(r.answer_relevance for r in results) / n
@@ -261,6 +270,7 @@ class RAGEvaluator:
         return EvalReport(
             total_cases=n,
             retrieval_hit_rate=round(hit_rate, 4),
+            avg_context_precision=round(avg_ctx_prec, 4),
             grounding_accuracy=round(grounding_acc, 4),
             avg_faithfulness=round(avg_faith, 4),
             avg_answer_relevance=round(avg_rel, 4),

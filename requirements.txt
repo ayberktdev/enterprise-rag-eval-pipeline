@@ -23,3 +23,6 @@ ruff>=0.9,<1.0
 
 # MCP Server
 mcp>=1.6,<2.0
+
+# Observability
+langfuse>=2.50,<4.0
