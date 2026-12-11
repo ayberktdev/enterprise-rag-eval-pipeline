@@ -24,6 +24,7 @@ class QdrantRetriever:
         sparse_encoder: SparseEncoder | None = None,
         default_top_k: int = 10,
         min_score: float = 0.25,
+        enable_sparse: bool = True,
     ) -> None:
         self.client = client
         self.collection_name = collection_name
@@ -31,6 +32,7 @@ class QdrantRetriever:
         self.sparse_encoder = sparse_encoder or BM25HashSparseEncoder()
         self.default_top_k = default_top_k
         self.min_score = min_score
+        self.enable_sparse = enable_sparse
 
     def retrieve(
         self,
@@ -61,7 +63,7 @@ class QdrantRetriever:
             )
         ]
 
-        if sparse_vector.indices:
+        if self.enable_sparse and sparse_vector.indices:
             prefetches.append(
                 Prefetch(
                     query=sparse_vector,

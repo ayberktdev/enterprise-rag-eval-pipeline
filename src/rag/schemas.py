@@ -21,6 +21,7 @@ class AnswerResponse(BaseModel):
     answer: str = Field(..., min_length=1)
     citations: list[Citation] = Field(default_factory=list)
     grounded: bool
+    cache_hit: bool = False
 
     @model_validator(mode="after")
     def validate_grounding_contract(self) -> "AnswerResponse":

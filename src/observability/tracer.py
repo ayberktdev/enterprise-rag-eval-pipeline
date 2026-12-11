@@ -25,6 +25,7 @@ class QueryTrace(BaseModel):
     completion_tokens_est: int = 0
     estimated_cost_usd: float = 0.0
     grounded: bool = False
+    cache_hit: bool = False
     blocked_by_guardrail: bool = False
     guardrail_rule: str | None = None
 

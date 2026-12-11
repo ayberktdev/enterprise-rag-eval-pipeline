@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     rerank_top_n: int = Field(default=3, ge=1, le=20)
     reranker_provider: Literal["lexical", "none"] = "lexical"
 
+    # Query Cache
+    cache_ttl_seconds: int = Field(default=300, ge=0, le=86400)
+    cache_max_size: int = Field(default=512, ge=1, le=10000)
+
     # Provider-Agnostic LLM & Embeddings
     llm_provider: Literal["gemini", "openai", "mock"] = "mock"
     embedding_provider: Literal["gemini", "openai", "mock"] = "mock"

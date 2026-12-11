@@ -17,6 +17,7 @@ from src.observability.tracer import (
     estimate_cost_usd,
     estimate_tokens,
 )
+from src.rag.cache import QueryCache
 from src.rag.embeddings import EmbeddingProvider, build_embedding_provider
 from src.rag.generator import GroundedGenerator, build_llm_provider
 from src.rag.guardrails import INJECTION_BLOCK_MESSAGE, PromptInjectionGuard
@@ -116,6 +117,17 @@ def get_trace_recorder(
     return _cached_trace_recorder(pub, sec, settings.langfuse_host)
 
 
+@lru_cache
+def _cached_query_cache(ttl_seconds: int, max_size: int) -> QueryCache:
+    return QueryCache(ttl_seconds=ttl_seconds, max_size=max_size)
+
+
+def get_query_cache(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> QueryCache:
+    return _cached_query_cache(settings.cache_ttl_seconds, settings.cache_max_size)
+
+
 @app.get("/health")
 def health_check(
     settings: Annotated[Settings, Depends(get_settings)],
@@ -142,6 +154,7 @@ def ingest_documents(
     request: IngestRequest,
     settings: Annotated[Settings, Depends(get_settings)],
     indexer: Annotated[QdrantIndexer, Depends(get_indexer)],
+    cache: Annotated[QueryCache, Depends(get_query_cache)],
 ) -> IngestResponse:
     target_path = Path(request.path)
     try:
@@ -155,6 +168,7 @@ def ingest_documents(
     )
     chunks = chunker.chunk_documents(documents)
     indexed_count = indexer.index_chunks(chunks)
+    cache.clear()
 
     return IngestResponse(
         documents_loaded=len(documents),
@@ -172,6 +186,7 @@ def query_rag(
     generator: Annotated[GroundedGenerator, Depends(get_generator)],
     guardrail: Annotated[PromptInjectionGuard, Depends(get_guardrail)],
     recorder: Annotated[CompositeTraceRecorder, Depends(get_trace_recorder)],
+    cache: Annotated[QueryCache, Depends(get_query_cache)],
 ) -> AnswerResponse:
     with StepTimer() as total_timer:
         guard_result = guardrail.inspect(request.question)
@@ -192,6 +207,23 @@ def query_rag(
                 grounded=False,
             )
 
+        cached = cache.get(
+            request.question,
+            source_filter=request.source_filter,
+            top_k=request.top_k,
+        )
+        if cached is not None:
+            recorder.export(
+                QueryTrace(
+                    question=request.question,
+                    llm_model=settings.llm_model,
+                    total_ms=total_timer.elapsed_ms,
+                    grounded=cached.grounded,
+                    cache_hit=True,
+                )
+            )
+            return cached
+
         with StepTimer() as retrieval_timer:
             candidates = retriever.retrieve(
                 query=request.question,
@@ -208,6 +240,13 @@ def query_rag(
 
         with StepTimer() as generation_timer:
             answer = generator.generate(question=request.question, chunks=reranked)
+
+    cache.set(
+        request.question,
+        answer,
+        source_filter=request.source_filter,
+        top_k=request.top_k,
+    )
 
     prompt_text = request.question + " " + " ".join(c.content for c in reranked)
     prompt_tokens = estimate_tokens(prompt_text)
